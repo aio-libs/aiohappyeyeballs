@@ -149,6 +149,24 @@ def test_remove_addr_infos_slow_path():
     assert addr_info_copy == [ipv4_addr_info]
 
 
+def test_remove_addr_infos_slow_path_invalid_ipv6():
+    """Test remove_addr_infos with an invalid address that contains a colon."""
+    addr_info: list[AddrInfoType] = [
+        (
+            socket.AF_INET6,
+            socket.SOCK_STREAM,
+            socket.IPPROTO_TCP,
+            "",
+            ("dead:beef::", 80, 0, 0),
+        )
+    ]
+    with pytest.raises(
+        ValueError,
+        match=r"'not:an:ip' does not appear to be an IPv4 or IPv6 address",
+    ):
+        remove_addr_infos(addr_info, ("not:an:ip", 80, 0, 0))
+
+
 def test_addr_to_addr_infos():
     """Test addr_to_addr_infos."""
     assert addr_to_addr_infos(("1.2.3.4", 43)) == [
