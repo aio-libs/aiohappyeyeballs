@@ -5,6 +5,11 @@ import socket
 
 from .types import AddrInfoType
 
+_AF_INET = socket.AF_INET
+_AF_INET6 = socket.AF_INET6
+_SOCK_STREAM = socket.SOCK_STREAM
+_IPPROTO_TCP = socket.IPPROTO_TCP
+
 
 def addr_to_addr_infos(
     addr: tuple[str, int, int, int] | tuple[str, int, int] | tuple[str, int] | None,
@@ -14,21 +19,16 @@ def addr_to_addr_infos(
         return None
     host = addr[0]
     port = addr[1]
-    is_ipv6 = ":" in host
-    if is_ipv6:
-        flowinfo = 0
-        scopeid = 0
+    if ":" in host:
         addr_len = len(addr)
         if addr_len >= 4:
-            scopeid = addr[3]  # type: ignore[misc]
-        if addr_len >= 3:
-            flowinfo = addr[2]  # type: ignore[misc]
-        addr = (host, port, flowinfo, scopeid)
-        family = socket.AF_INET6
-    else:
-        addr = (host, port)
-        family = socket.AF_INET
-    return [(family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", addr)]
+            sockaddr = (host, port, addr[2], addr[3])  # type: ignore[misc]
+        elif addr_len == 3:
+            sockaddr = (host, port, addr[2], 0)  # type: ignore[misc]
+        else:
+            sockaddr = (host, port, 0, 0)
+        return [(_AF_INET6, _SOCK_STREAM, _IPPROTO_TCP, "", sockaddr)]
+    return [(_AF_INET, _SOCK_STREAM, _IPPROTO_TCP, "", (host, port))]
 
 
 def pop_addr_infos_interleave(
@@ -49,7 +49,8 @@ def pop_addr_infos_interleave(
         count = seen.get(family, 0)
         if count >= interleave:
             kept.append(addr_info)
-        seen[family] = count + 1
+        else:
+            seen[family] = count + 1
     addr_infos[:] = kept
 
 
@@ -57,7 +58,15 @@ def _addr_tuple_to_ip_address(
     addr: tuple[str, int] | tuple[str, int, int, int],
 ) -> tuple[ipaddress.IPv4Address, int] | tuple[ipaddress.IPv6Address, int, int, int]:
     """Convert an address tuple to an IPv4Address."""
-    return (ipaddress.ip_address(addr[0]), *addr[1:])
+    host = addr[0]
+    if isinstance(host, str) and ":" in host:
+        # Only an IPv6 address can contain a colon, so skip the
+        # IPv4 attempt ip_address() would make first.
+        try:
+            return (ipaddress.IPv6Address(host), *addr[1:])
+        except ValueError:
+            pass
+    return (ipaddress.ip_address(host), *addr[1:])
 
 
 def remove_addr_infos(
@@ -70,13 +79,13 @@ def remove_addr_infos(
     The addr value is typically the return value of
     sock.getpeername().
     """
-    kept = [ai for ai in addr_infos if ai[-1] != addr]
+    kept = [ai for ai in addr_infos if ai[4] != addr]
     if len(kept) == len(addr_infos):
         # Slow path in case addr is formatted differently
         match_addr = _addr_tuple_to_ip_address(addr)
         kept = [
             ai for ai in addr_infos if _addr_tuple_to_ip_address(ai[-1]) != match_addr
         ]
-    if len(kept) == len(addr_infos):
-        raise ValueError(f"Address {addr} not found in addr_infos")
+        if len(kept) == len(addr_infos):
+            raise ValueError(f"Address {addr} not found in addr_infos")
     addr_infos[:] = kept
